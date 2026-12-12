@@ -62,10 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
-          curl -sL https://github.com/theos/sdks/archive/master.zip -o /tmp/sdks.zip
-          unzip -q /tmp/sdks.zip -d /tmp
-          mkdir -p "$THEOS/sdks"
-          cp -R /tmp/sdks-master/*.sdk "$THEOS/sdks/"
+          git clone --depth 1 https://github.com/theos/sdks.git "$THEOS/sdks"
           ls "$THEOS/sdks"
 
       - name: Build CapCutUnlock.dylib
