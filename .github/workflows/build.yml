@@ -10,11 +10,11 @@ on:
       bundle_id:
         description: 'New Bundle ID'
         required: true
-        default: 'com.vannchhai.capcut'
+        default: 'com.vannchhai.anhcrackhgmuyosluyman'
       display_name:
         description: 'App Display Name'
         required: true
-        default: 'CapCut Pro'
+        default: 'AnhCrackHgMuyOsLuyMan'
       tweak:
         description: 'Inject CapCutUnlock tweak'
         type: boolean
@@ -26,7 +26,7 @@ env:
 
 jobs:
   build:
-    runs-on: macos-26-arm64
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
