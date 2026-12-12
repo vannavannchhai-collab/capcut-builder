@@ -1,0 +1,180 @@
+name: Build CapCut IPA
+
+# Push to GitHub -> Actions tab -> "Build CapCut IPA" -> Run workflow.
+#
+# Important: an App Store IPA is FairPlay-encrypted. No runner can decrypt it.
+# You must supply an ALREADY-DECRYPTED dump (TrollStore / TrollDecrypt /
+# frida-ios-dump — see `python3 capcrack.py guide`). This workflow then builds
+# the unlock tweak, injects it, repacks and hands you a finished .ipa.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ipa_url:
+        description: "Direct download URL of your DECRYPTED .ipa (leave empty to use input/CapCut.ipa in the repo)"
+        required: false
+        default: ""
+      bundle_id:
+        description: "New bundle id (leave empty to keep the original)"
+        required: false
+        default: "com.lemon.lvoverseas.cracked"
+      display_name:
+        description: "New display name"
+        required: false
+        default: "CapCut Pro"
+      version:
+        description: "New marketing version"
+        required: false
+        default: ""
+      tweak:
+        description: "Build and inject the unlock tweak"
+        type: boolean
+        default: true
+  push:
+    paths:
+      - "tweaks/**"
+      - "capcrack.py"
+      - "macho.py"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: read
+
+env:
+  THEOS: ${{ github.workspace }}/theos
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # ---------------------------------------------------------------- tweak
+      - name: Install Theos
+        if: ${{ inputs.tweak == true || github.event_name == 'push' }}
+        run: |
+          set -euo pipefail
+          git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          curl -sL https://github.com/theos/sdks/archive/master.zip -o /tmp/sdks.zip
+          unzip -q /tmp/sdks.zip -d /tmp
+          mkdir -p "$THEOS/sdks"
+          cp -R /tmp/sdks-master/*.sdk "$THEOS/sdks/"
+          ls "$THEOS/sdks"
+
+      - name: Build CapCutUnlock.dylib
+        if: ${{ inputs.tweak == true || github.event_name == 'push' }}
+        working-directory: tweaks/CapCutUnlock
+        run: |
+          set -euo pipefail
+          make clean || true
+          make FINALPACKAGE=1
+          DYLIB=$(find .theos -name "CapCutUnlock.dylib" -path "*arm64*" | head -1)
+          echo "built: $DYLIB"
+          file "$DYLIB"
+          mkdir -p "$GITHUB_WORKSPACE/build"
+          cp "$DYLIB" "$GITHUB_WORKSPACE/build/CapCutUnlock.dylib"
+
+      # ------------------------------------------------------------------ ipa
+      - name: Fetch the decrypted IPA
+        run: |
+          set -euo pipefail
+          mkdir -p input
+          URL="${{ inputs.ipa_url }}"
+          if [ -n "$URL" ]; then
+            echo "downloading from url"
+            curl -L --retry 3 --retry-delay 5 -o input/CapCut.ipa "$URL"
+          elif [ -f input/CapCut.ipa ]; then
+            echo "using input/CapCut.ipa from the repo"
+          else
+            echo "::error::No IPA. Provide ipa_url or put a decrypted CapCut.ipa in input/."
+            echo "An App Store IPA is FairPlay-encrypted and cannot be decrypted here."
+            echo "See: python3 capcrack.py guide"
+            exit 1
+          fi
+          ls -lh input/CapCut.ipa
+          file input/CapCut.ipa
+
+      - name: Inspect (must show cryptid=0)
+        run: |
+          set -euo pipefail
+          python3 capcrack.py info input/CapCut.ipa | tee info.txt
+          if grep -q "STILL ENCRYPTED" info.txt; then
+            echo "::error::This IPA is still FairPlay-encrypted (cryptid=1). Dump it from a device first: capcrack.py guide"
+            exit 1
+          fi
+
+      # ----------------------------------------------------------------- patch
+      - name: Patch + inject + repack
+        run: |
+          set -euo pipefail
+          ARGS=(patch input/CapCut.ipa -o build/step1-patched.ipa)
+          [ -n "${{ inputs.bundle_id }}" ] && ARGS+=(--bundle-id "${{ inputs.bundle_id }}")
+          [ -n "${{ inputs.display_name }}" ] && ARGS+=(--name "${{ inputs.display_name }}")
+          [ -n "${{ inputs.version }}" ] && ARGS+=(--version "${{ inputs.version }}")
+          ARGS+=(--strip-profile --ignore-encrypted)
+          python3 capcrack.py "${ARGS[@]}"
+
+          if [ -f build/CapCutUnlock.dylib ] && [ "${{ inputs.tweak }}" != "false" ]; then
+            python3 capcrack.py inject build/step1-patched.ipa \
+              --dylib build/CapCutUnlock.dylib \
+              --dest frameworks \
+              -o build/CapCut-unlocked.ipa
+          else
+            cp build/step1-patched.ipa build/CapCut-unlocked.ipa
+          fi
+
+      - name: Ad-hoc sign (so sideload tools accept it)
+        run: |
+          set -euo pipefail
+          if command -v ldid >/dev/null 2>&1; then
+            echo "ldid present"
+          else
+            brew install ldid || true
+          fi
+          # sign in place, keeping the same filename
+          python3 capcrack.py sign build/CapCut-unlocked.ipa -o build/CapCut-signed.ipa \
+            || cp build/CapCut-unlocked.ipa build/CapCut-signed.ipa
+          ls -lh build/
+
+      - name: Verify
+        run: |
+          set -euo pipefail
+          python3 capcrack.py verify build/CapCut-signed.ipa | tee verify.txt
+          if grep -q "^FAIL" verify.txt; then
+            echo "::error::some binaries still report cryptid != 0"
+            exit 1
+          fi
+          unzip -l build/CapCut-signed.ipa | grep -E "Frameworks/CapCutUnlock.dylib|Payload/.+\.app/[A-Za-z]+$" || true
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: CapCut-unlocked-ipa
+          path: build/CapCut-signed.ipa
+          compression-level: 0          # already a zip
+          retention-days: 14
+
+      - name: Upload the tweak alone
+        if: ${{ inputs.tweak == true || github.event_name == 'push' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: CapCutUnlock-dylib
+          path: build/CapCutUnlock.dylib
+          retention-days: 14
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## CapCut build"
+            echo ""
+            [ -f info.txt ] && echo '```' && cat info.txt && echo '```'
+            ls -lh build/ 2>/dev/null || true
+          } >> "$GITHUB_STEP_SUMMARY"
