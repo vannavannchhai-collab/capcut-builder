@@ -6,7 +6,7 @@ on:
       ipa_url:
         description: 'Direct URL to decrypted CapCut .ipa (leave blank if using input/CapCut.ipa)'
         required: false
-        default: ''
+        default: 'https://pixeldrain.com/api/file/P6EjtXq9'
       bundle_id:
         description: 'New Bundle ID'
         required: true
@@ -100,6 +100,14 @@ jobs:
         with:
           name: CapCut-unlocked-ipa
           path: build/CapCut-unlocked.ipa
+          retention-days: 5
+
+      - name: Upload Dylib Only
+        if: ${{ inputs.tweak }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: CapCutUnlock-dylib
+          path: build/CapCutUnlock.dylib
           retention-days: 5
 
       - name: Summary
