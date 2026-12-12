@@ -52,7 +52,7 @@ jobs:
           set -euo pipefail
           make clean || true
           make FINALPACKAGE=1
-          DYLIB=$(find .theos -name "CapCutUnlock.dylib" -path "*arm64*" | head -1)
+          DYLIB=$(find .theos -name "CapCutUnlock.dylib" ! -path "*.dSYM*" | head -1)
           echo "built: $DYLIB"
           file "$DYLIB"
           mkdir -p "$GITHUB_WORKSPACE/build"
